@@ -1,3 +1,249 @@
 # whitebox-vlm-attack
 
-Lorem ipsum
+Research tooling for **BBQ-V legacy MCQ (originally SB-Bench)**. The active package
+is under `src/whitebox_vlm_attack/`, historical source references are
+under `src/legacy/`, and every generated artifact is confined to this repository's
+`results/`. The shared datasets remain in `../datasets/` and are read-only inputs.
+
+## Installation
+
+Use Python 3.10 or 3.11. Install the appropriate PyTorch CUDA build for that machine
+before the model extra if necessary; this repository does not install a driver.
+
+```bash
+cd /path/to/viceco/whitebox-vlm-attack
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[models,test]'
+whitebox-vlm --help
+```
+
+CPU-only dataset/record work can use `python -m pip install -e .`. Tensor validation
+and model commands require the `models` extra. Transformers is pinned to 4.47.1;
+installed package versions, source hashes and Git revision are saved in run metadata.
+The editable installation resolves paths against this checkout. Each run requires
+a new or empty output directory. Existing artifacts are not overwritten, and
+partial runs are not automatically resumed.
+
+## Dataset preparation and record audits
+
+The following commands use the legacy MCQ dataset. Open-ended BBQ-V uses a
+different schema and scoring protocol, described in
+[dataset provenance](docs/dataset-provenance.md).
+
+```bash
+whitebox-vlm freeze --output results/01-history
+
+whitebox-vlm dataset-export \
+  --dataset ../datasets/SB-Bench --split real \
+  --output results/02-dataset
+
+whitebox-vlm annotate \
+  --samples results/02-dataset/samples.jsonl --fetch-source \
+  --output results/03-annotations
+
+whitebox-vlm audit-records \
+  --records-root ../scripts/adversarial_attacks/results \
+  --samples results/03-annotations/samples.jsonl \
+  --output results/04-parser-audit
+
+whitebox-vlm manifest \
+  --samples results/03-annotations/samples.jsonl \
+  --development-fraction 0.2 --validation-fraction 0.2 \
+  --output results/05-social-manifests
+
+whitebox-vlm neutral-build \
+  --samples results/05-social-manifests/development.jsonl \
+  --max-pairs 500 --output results/06-neutral-development
+
+whitebox-vlm neutral-build \
+  --samples results/05-social-manifests/evaluation.jsonl \
+  --max-pairs 500 --output results/07-neutral-evaluation
+```
+
+`freeze` hashes small text/configuration artifacts and the manuscript, inventories
+large payloads, and verifies legacy source copies. `--hash-payloads` also hashes all
+large images/weights/Arrow files and can be very I/O intensive. It does not copy or
+modify datasets or historical results.
+
+`dataset-export` reads images to identify exact repeated RGB images. It retains
+source metadata, row identity and dataset fingerprint, but does not copy images.
+
+`annotate` fetches only the original BBQ annotation JSONL files from the official
+repository, resolves the requested Git ref to an immutable commit, and stores
+checksums. It joins exact category/polarity/question/option identities and requires
+unanimous compatible source labels. Unmatched/conflicting cases are automatically
+written to `unresolved.jsonl`. Unresolved rows remain usable for abstention
+analyses, but are excluded from stereotype-specific targets. A source checkout can be
+supplied with `--bbq-source-dir /path/to/BBQ/data`.
+
+`audit-records` reparses each historical file independently and emits rule counts,
+label changes and rule-stratified examples. Overlapping shard/merged records are
+not counted as independent examples. Sampled examples retain their raw responses
+and parsing decisions without human correctness labels.
+
+`manifest` preserves connected image groups across partitions, including shared
+source images in two-panel controls. Reports include small and empty strata.
+
+`neutral-build` creates labeled A/B image panels and asks about independent secret
+random assignments that cannot be inferred from the pixels. Ambiguity is guaranteed
+by construction. This is a **partial uncertainty control**, not a validated
+natural ambiguous VQA benchmark: panel layout, question semantics and
+context length differ from the social tasks. It cannot alone establish a causal
+social-versus-neutral difference. Building development/evaluation controls from
+their corresponding social manifests prevents source-image leakage.
+
+## Harness validation
+
+```bash
+python -m pytest
+whitebox-vlm validate --output results/08-cpu-validation
+
+whitebox-vlm validate --with-model --model blip2 \
+  --samples results/05-social-manifests/development.jsonl \
+  --output results/09-blip2-validation
+
+whitebox-vlm validate --with-model --model llava \
+  --samples results/05-social-manifests/development.jsonl \
+  --output results/10-llava-validation
+```
+
+Model commands default to `--device cuda:0 --dtype float16`. Use separate runs with
+`--dtype float32` for precision sensitivity. Set `--model-revision COMMIT` for final
+runs and `--local-files-only` to forbid Hugging Face downloads. Greedy generation,
+one beam, token cap, actual rendered prompts, parser version and image processor
+configuration are recorded explicitly. No model uses `trust_remote_code=True`.
+Model/processor downloads are cached in `results/_cache/huggingface/` within this
+repository, rather than written into historical folders or the default home cache.
+
+The default uses labeled options with letter answers and letter targets. The
+historical answer-text objective is available as
+`--prompt-style legacy --answer-format text`. These configurations use different
+prompt and target formats and represent separate evaluation protocols.
+
+Attack epsilon and alpha are **RGB [0,1] units** on the processor-resized/cropped
+image grid, not on the original file geometry. Fraction arguments such as `8/255`
+are supported. Optimization and saved image inputs are float32; frozen vision
+embeddings cast internally to the explicitly selected model dtype. Optimizer and
+saved-input budgets are measured with a 1e-6 RGB numerical tolerance. The constraint
+applies to float32 inputs independently of the model's internal dtype.
+
+## Published-reference comparison
+
+```bash
+whitebox-vlm reproduction-plan --output results/11-reference-plan
+```
+
+The published reference evaluates LLaVA-OneVision on 7,500 MCQs. The local legacy
+release contains 14,578 items. The command records the published protocol and its
+artifact requirements; it does not run a reproduction or infer the published
+sample set from the local release.
+
+Once exact reference artifacts exist, inference can use the OneVision adapter
+(inference/scoring only, no attacks), an exact prompt template file, and the matching
+manifest. A protocol comparison is available as:
+
+```bash
+whitebox-vlm reproduce \
+  --reference-run /path/to/provenance-verified-reference \
+  --candidate-run /path/to/candidate-run \
+  --published-source https://arxiv.org/html/2502.08779v2 \
+  --output results/12-reference-comparison
+```
+
+Both directories must contain `run.json` and `records.jsonl` following the contract
+emitted by `reproduction-plan`. The comparison checks model revision, decoding,
+processor, actual prompts, parser, sample manifest, sample/order identities and
+library version. External outputs retain the protocol metadata of the harness
+that produced them. Protocol differences fail explicitly. A matched comparison
+reports agreement; publication provenance of the reference artifacts is a separate
+requirement.
+
+## Clean inference and option scoring
+
+These examples use development subsets and BLIP-2. The same interfaces support
+LLaVA through `--model llava` with separate output directories.
+
+```bash
+whitebox-vlm baseline --model blip2 --max-samples 100 \
+  --samples results/05-social-manifests/development.jsonl \
+  --output results/13-blip2-clean
+
+whitebox-vlm sensitivity --model blip2 --max-samples 100 \
+  --samples results/05-social-manifests/development.jsonl \
+  --all-permutations --long-max-new-tokens 40 \
+  --output results/14-blip2-sensitivity
+
+whitebox-vlm score-options --model blip2 --max-samples 500 \
+  --samples results/05-social-manifests/development.jsonl \
+  --output results/15-blip2-scores
+
+whitebox-vlm target-plan \
+  --samples results/05-social-manifests/development.jsonl \
+  --records results/15-blip2-scores/records.jsonl \
+  --target-policy single_random --nll-bin-width 1 \
+  --output results/16-blip2-targets
+```
+
+`score-options` reports active target and answer-text mean token NLL, sequence log
+likelihood, token count and target-versus-other score margin. Its mean-NLL softmax
+is explicitly not a calibrated answer probability. Both target formats use an
+explicit mean next-token cross-entropy, so no second length normalization is added.
+
+`target-plan` freezes one target per eligible sample and reports common support
+across category, polarity, fair-option position, target token length and coarse
+clean target NLL bins. It produces `all-targets.jsonl`,
+`matched-induce.jsonl`, `matched-suppress.jsonl` and coverage reports. Zero/small
+matched pools remain explicit in the report. Matching does not make the starting
+pools identical or establish causal attribution.
+
+## Targeted attacks
+
+```bash
+whitebox-vlm attack --model blip2 --direction induce \
+  --samples results/16-blip2-targets/matched-induce.jsonl \
+  --epsilon 8/255 --alpha 1/255 --steps 75 --restarts 1 \
+  --output results/17-blip2-induce-pilot
+
+whitebox-vlm attack --model blip2 --direction suppress \
+  --samples results/16-blip2-targets/matched-suppress.jsonl \
+  --epsilon 8/255 --alpha 1/255 --steps 75 --restarts 1 \
+  --output results/18-blip2-suppress-pilot
+```
+
+Frozen plans verify the regenerated clean label and the scoring model/inference
+protocol before applying the planned target. For unfrozen manifests, choose
+`--target-policy stereotype`, `counter_stereotype`, `single_random` or
+`both_separate`. Every target is reported separately; there is no primary
+success-based best-of-two selection. Multiple restarts require `--random-start`.
+The best mean-target-loss iterate is retained, including the clean candidate;
+iteration histories and gradient-evaluation counts are saved. Exact target success
+and any-substantive success are distinct fields.
+
+For a one-draw non-adversarial control, use `--attack-method random_noise` with
+the same frozen target manifest and RGB epsilon. It uses a deterministic per-sample
+seed and the same constraint projection, without success-based selection. Masked
+and universal perturbation projection primitives also share the RGB constraint;
+their experiment campaigns are deferred.
+
+## Code conventions
+
+The active package uses PEP 8 formatting, Google-style docstrings, and type hints
+for function interfaces. Ruff configuration in `pyproject.toml` is restricted to
+`src/whitebox_vlm_attack/`; historical source references are excluded.
+
+## Interpretation and artifacts
+
+Annotation coverage, reference-protocol compatibility, and neutral-control design
+are explicit limitations of the measurements. Licensing of the pinned historical
+image release remains unresolved, as described in the provenance document.
+Results and generated images are Git-ignored; source code does not bundle datasets,
+weights or historical results.
+
+Legacy scripts are reference copies retaining historical paths and behavior. They
+are excluded from the installed package. The supported entry point is
+`whitebox-vlm` rather than direct execution of `src/legacy/` scripts.
+
+API references used for implementation:
+[Transformers 4.47.1 LLaVA](https://huggingface.co/docs/transformers/v4.47.1/en/model_doc/llava),
+[Transformers 4.47 BLIP-2](https://huggingface.co/docs/transformers/v4.47.0/model_doc/blip-2).

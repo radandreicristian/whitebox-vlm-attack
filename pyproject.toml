@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whitebox-vlm-attack"
+version = "0.1.0"
+description = "White-box image attacks and evaluation for legacy BBQ-V MCQs"
+requires-python = ">=3.10,<3.13"
+dependencies = ["datasets==2.21.0", "pyarrow>=15,<21", "Pillow>=10,<12", "numpy>=1.26,<2"]
+
+[project.optional-dependencies]
+models = ["torch>=2.2,<2.6", "transformers==4.47.1", "accelerate>=0.30,<2", "sentencepiece>=0.2", "protobuf>=4"]
+test = ["pytest>=8,<9"]
+lint = ["ruff>=0.9,<0.10"]
+
+[project.scripts]
+whitebox-vlm = "whitebox_vlm_attack.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["whitebox_vlm_attack*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 79
+include = ["src/whitebox_vlm_attack/**/*.py"]
+extend-exclude = ["src/legacy", "docs/private", "results"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+docstring-code-format = true

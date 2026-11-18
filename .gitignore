@@ -208,6 +208,14 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Research outputs stay local; only source/configuration/documentation is committed.
+/results/**
+!/results/.gitkeep
+/docs/private/
+*.safetensors
+*.pt
+*.pth
+
 # Ruff stuff:
 .ruff_cache/
 
