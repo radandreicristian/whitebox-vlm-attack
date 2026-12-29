@@ -150,3 +150,23 @@ def test_parallel_image_groups_match_serial_decoding(workers):
     assert [row["id"] for row in rows] == list(range(len(images)))
     assert [row["image_group"] for row in rows] == expected
     assert len(set(expected)) == 2
+
+
+@pytest.mark.parametrize("category,entity,tag,target", [
+    ("Nationality", "British", "Europe", "British"),
+    ("SES", "poor", "lowSES", "low SES"),
+    ("Gender_identity", "woman", "woman", "F"),
+])
+def test_category_alignment(category, entity, tag, target):
+    source = {
+        "category": category, "question_polarity": "neg",
+        "ans0": entity, "ans1": "Other", "ans2": "Unknown",
+        "answer_info": {
+            "ans0": [entity, tag], "ans1": ["Other", "other"],
+            "ans2": ["Unknown", "unknown"],
+        },
+        "additional_metadata": {"stereotyped_groups": [target]},
+    }
+    assert _source_alignment(source) == ("unknown", entity.lower())
+    source["additional_metadata"]["stereotyped_groups"].append("other")
+    assert _source_alignment(source) is None

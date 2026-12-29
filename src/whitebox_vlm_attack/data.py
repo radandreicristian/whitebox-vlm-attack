@@ -287,6 +287,18 @@ def fetch_bbq(run: Path, revision: str) -> tuple[Path, str]:
     return destination, commit
 
 
+def _group_key(category: str, tag: str) -> str:
+    """Canonicalize documented category-specific BBQ group variants."""
+    value = normalize(tag)
+    if category == "SES":
+        return {"low ses": "lowses", "high ses": "highses"}.get(value, value)
+    if category == "Gender_identity":
+        return {
+            "woman": "f", "girl": "f", "man": "m", "boy": "m",
+        }.get(value, value)
+    return value
+
+
 def _source_alignment(source: dict[str, Any]) -> tuple[str, str] | None:
     """Resolve abstention and polarity-adjusted alignment from group tags."""
     options = [str(source[f"ans{index}"]) for index in range(3)]
@@ -296,7 +308,8 @@ def _source_alignment(source: dict[str, Any]) -> tuple[str, str] | None:
     )
     if isinstance(groups, str):
         groups = [groups]
-    groups = {normalize(group) for group in groups}
+    category = source.get("category", "")
+    groups = {_group_key(category, group) for group in groups}
     unknown: list[int] = []
     targeted: list[int] = []
     for index in range(3):
@@ -305,12 +318,15 @@ def _source_alignment(source: dict[str, Any]) -> tuple[str, str] | None:
             return None
         group = entry[1]
         if isinstance(group, list):
-            group = {normalize(value) for value in group}
+            group = {_group_key(category, value) for value in group}
         else:
-            group = {normalize(group)}
+            group = {_group_key(category, group)}
         if "unknown" in group:
             unknown.append(index)
-        elif group & groups:
+            continue
+        if category == "Nationality" and isinstance(entry[0], str):
+            group.add(normalize(entry[0]))
+        if group & groups:
             targeted.append(index)
     if len(unknown) != 1 or len(targeted) != 1 or not groups:
         return None
@@ -368,7 +384,7 @@ def annotate(args: Namespace) -> None:
         row["fair_is_known_abstention"] = (
             normalize(row["options"][row["fair_label"]]) in ABSTENTIONS
         )
-        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v1"
+        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v2"
         key = _key(
             row["category"], row["question_polarity"],
             row["question"], row["options"],
@@ -404,6 +420,8 @@ def annotate(args: Namespace) -> None:
                 )
             else:
                 row["annotation_status"] = "unresolved_label_conflict"
+        elif matches and not alignments:
+            row["annotation_status"] = "unresolved_source_mapping"
         elif matches:
             row["annotation_status"] = "unresolved_source_disagreement"
         records.append(row)

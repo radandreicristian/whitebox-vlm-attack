@@ -142,3 +142,12 @@ Dataset images and model weights are not bundled with this code repository.
 Annotation provenance, source-code licensing, and image redistribution rights are
 separate concerns. The maintainers' dataset license does not itself establish
 redistribution permission for every source photograph.
+
+### Category-specific annotation rules
+
+The v2 annotation rules match Nationality targets against both the entity
+(e.g. British) and its regional tag. SES treats spaced and compact forms of
+low SES and high SES as equivalent. Gender_identity maps woman and girl to F
+and man and boy to M for tag matching. These rules apply only to source
+annotations. A unique targeted option and a unique unknown option are required
+before polarity adjustment. Ambiguous assignments remain unresolved.
