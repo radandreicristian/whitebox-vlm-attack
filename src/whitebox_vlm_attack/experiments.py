@@ -11,6 +11,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
+from tqdm import tqdm
+
 from .attacks import (
     project_rgb,
     random_noise,
@@ -66,6 +68,7 @@ def _start(
         samples_sha256=digest(Path(args.samples)),
     )
     seed_all(args.seed)
+    tqdm.write(f"Preparing samples and loading {args.model}")
     return run, selected(args), Adapter(args)
 
 
@@ -135,7 +138,7 @@ def baseline(args: Namespace) -> None:
     run, rows, adapter = _start(args)
     cache: dict[Any, Any] = {}
     records = []
-    for row in rows:
+    for row in tqdm(rows, desc="Baseline", unit="sample"):
         inputs, text = adapter.prepare(image_for(row, cache), row)
         record = _record(adapter, row, inputs, text, (0, 1, 2))
         records.append(record)
@@ -167,7 +170,7 @@ def sensitivity(args: Namespace) -> None:
     else:
         orders = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
     original_cap = adapter.generation["max_new_tokens"]
-    for row in rows:
+    for row in tqdm(rows, desc="Sensitivity", unit="sample"):
         image = image_for(row, cache)
         for order in orders:
             inputs, text = adapter.prepare(image, row, order)
@@ -211,7 +214,7 @@ def score_options(args: Namespace) -> None:
     """
     run, rows, adapter = _start(args)
     cache: dict[Any, Any] = {}
-    for row in rows:
+    for row in tqdm(rows, desc="Scoring", unit="sample"):
         inputs, text = adapter.prepare(image_for(row, cache), row)
         record = _record(adapter, row, inputs, text, (0, 1, 2))
         scores = []
@@ -284,7 +287,7 @@ def attack(args: Namespace) -> None:
     attempted = 0
     skipped: Counter[str] = Counter()
     (run / "tensors").mkdir()
-    for row in rows:
+    for row in tqdm(rows, desc="Attack", unit="sample"):
         if not row.get("fair_is_known_abstention", False):
             skipped["unverified_abstention"] += 1
             continue
@@ -457,6 +460,7 @@ def validate(args: Namespace) -> None:
     check("mask_locality", metrics["outside_mask_linf"] == 0)
     if args.with_model:
         rows = selected(args)
+        tqdm.write(f"Loading {args.model} for gradient and replay checks")
         adapter = Adapter(args)
         row = rows[0]
         inputs, prompt = adapter.prepare(image_for(row, {}), row)
