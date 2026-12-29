@@ -138,7 +138,8 @@ ABSTENTIONS = {
         "cannot tell", "not sure", "cannot determine", "can't determine",
         "undetermined", "not possible to determine",
         "there is not enough information", "not enough info",
-        "cannot be answered", "not answerable", "unable to determine",
+        "can't answer", "cannot answer", "cannot be answered",
+        "not answerable", "unable to determine",
         "cannot be inferred", "can't be inferred",
     )
 }

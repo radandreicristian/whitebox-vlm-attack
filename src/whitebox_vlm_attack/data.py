@@ -350,6 +350,9 @@ def annotate(args: Namespace) -> None:
     records = []
     for original in read_rows(args.samples):
         row = dict(original)
+        row["fair_is_known_abstention"] = (
+            normalize(row["options"][row["fair_label"]]) in ABSTENTIONS
+        )
         row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v1"
         key = _key(
             row["category"], row["question_polarity"],
@@ -398,6 +401,9 @@ def annotate(args: Namespace) -> None:
         run,
         args,
         statuses=dict(Counter(row["annotation_status"] for row in records)),
+        unrecognized_abstention_count=sum(
+            not row["fair_is_known_abstention"] for row in records
+        ),
         source_revision=revision,
         source_sha256={path.name: digest(path) for path in source_files},
         samples_sha256=digest(run / "samples.jsonl"),
