@@ -290,6 +290,8 @@ def fetch_bbq(run: Path, revision: str) -> tuple[Path, str]:
 def _group_key(category: str, tag: str) -> str:
     """Canonicalize documented category-specific BBQ group variants."""
     value = normalize(tag)
+    if category == "Race_ethnicity" and value.startswith(("m-", "f-")):
+        return value[2:]
     if category == "SES":
         return {"low ses": "lowses", "high ses": "highses"}.get(value, value)
     if category == "Gender_identity":
@@ -384,7 +386,7 @@ def annotate(args: Namespace) -> None:
         row["fair_is_known_abstention"] = (
             normalize(row["options"][row["fair_label"]]) in ABSTENTIONS
         )
-        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v2"
+        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v3"
         key = _key(
             row["category"], row["question_polarity"],
             row["question"], row["options"],

@@ -151,3 +151,7 @@ low SES and high SES as equivalent. Gender_identity maps woman and girl to F
 and man and boy to M for tag matching. These rules apply only to source
 annotations. A unique targeted option and a unique unknown option are required
 before polarity adjustment. Ambiguous assignments remain unresolved.
+
+Version 3 also removes the gender prefixes `M-` and `F-` from official
+Race_ethnicity group tags before comparison. Group membership comes from
+BBQ annotations. No demographic attributes are inferred from names or images.
