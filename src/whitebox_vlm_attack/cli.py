@@ -8,7 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import audit, data, experiments, planning
+from . import audit, data, diagnostics, experiments, planning
 from .io import DEFAULT_DATASET, WORKSPACE
 
 
@@ -224,6 +224,19 @@ def parser() -> argparse.ArgumentParser:
         "Measure clean option losses, token lengths, and margins",
     )
     model_args(current)
+
+    current = command(
+        "parser-diagnostics", diagnostics.parser_report,
+        "Compare strict parsing with conservative answer wrappers",
+    )
+    current.add_argument("--records", nargs="+", required=True)
+    for name, description in (
+        ("token-audit", "Compare standalone and prompt continuation IDs"),
+        ("score-permutations", "Measure option NLL across all six orders"),
+    ):
+        current = command(name, diagnostics.measure, description)
+        model_args(current)
+        current.set_defaults(answer_format="text", max_samples=10)
 
     current = command(
         "target-plan", planning.target_plan,

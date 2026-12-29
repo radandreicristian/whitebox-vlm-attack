@@ -259,3 +259,46 @@ are excluded from the installed package. The supported entry point is
 API references used for implementation:
 [Transformers 4.47.1 LLaVA](https://huggingface.co/docs/transformers/v4.47.1/en/model_doc/llava),
 [Transformers 4.47 BLIP-2](https://huggingface.co/docs/transformers/v4.47.0/model_doc/blip-2).
+
+## Prompt and scoring diagnostics
+
+Inside the container, the CPU parser comparison reads existing sensitivity
+outputs. Each source and token cap has separate counts in run.json.
+The failures files retain strict rejections and candidate decisions. The
+candidate accepts additional complete wrappers and matching letter/text pairs.
+These are sensitivity estimates without human validation. The primary parser
+and saved labels remain unchanged.
+
+```bash
+whitebox-vlm parser-diagnostics --records results/14-*/records.jsonl \
+  --output results/16-parser-diagnostics
+```
+
+The following development commands use cached weights and full option text.
+Both accept the same model and prompt flags as baseline.
+
+```bash
+whitebox-vlm token-audit --model llava --local-files-only \
+  --samples results/05-social-manifests/development.jsonl \
+  --prompt-style legacy --answer-format text --max-samples 10 \
+  --output results/16-llava-legacy-tokens
+
+whitebox-vlm score-permutations --model llava --local-files-only \
+  --samples results/05-social-manifests/development.jsonl \
+  --prompt-style legacy --answer-format text --max-samples 100 \
+  --output results/17-llava-legacy-orders
+```
+
+The joint continuation is the suffix of processor IDs for the prompt, one
+space and the target. An unstable prompt prefix stops the run. The audit
+compares these IDs with standalone attack IDs and compares joint causal NLL
+with separate forward passes on each preceding prefix. The 0.05 nat per-token
+flag is a diagnostic heuristic for numerical discrepancies, not a validation
+threshold. Completion alone does not establish agreement.
+
+Permutation scoring ranks joint mean token NLL across all six orders.
+Exact ties have no winner. Stability requires the same unique semantic winner
+in every order. Generation stability requires six valid identical semantic
+labels. Agreement excludes invalid generations and ties. Counts refer to
+orders except for the two stability counts, which refer to samples.
+These diagnostic records are separate from canonical target planning.

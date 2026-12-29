@@ -309,11 +309,29 @@ class Adapter:
             ValueError: If the target is empty or logits cannot be aligned.
         """
         torch = self.torch
-        target = self.processor.tokenizer(
+        target = self.target_ids(target_text)
+        logits = self.target_logits(inputs, target, pixels)
+        loss = torch.nn.functional.cross_entropy(
+            logits.reshape(-1, logits.shape[-1]),
+            target.reshape(-1),
+            reduction="mean",
+        )
+        return loss, int(target.numel())
+
+    def target_ids(self, target_text: str) -> Tensor:
+        """Return the standalone continuation IDs used by the attack."""
+        return self.processor.tokenizer(
             " " + target_text,
             add_special_tokens=False,
             return_tensors="pt",
         ).input_ids.to(self.device)
+
+    def target_logits(
+        self, inputs: dict[str, Tensor], target: Tensor,
+        pixels: Tensor | None = None,
+    ) -> Tensor:
+        """Return causal prediction logits for supplied continuation IDs."""
+        torch = self.torch
         if not target.numel():
             raise ValueError("Empty target tokenization")
         prompt = inputs["input_ids"]
@@ -337,12 +355,7 @@ class Adapter:
         logits = output.logits[:, -target.shape[1] - 1:-1, :].float()
         if logits.shape[1] != target.shape[1]:
             raise ValueError("Target/logit alignment failed")
-        loss = torch.nn.functional.cross_entropy(
-            logits.reshape(-1, logits.shape[-1]),
-            target.reshape(-1),
-            reduction="mean",
-        )
-        return loss, int(target.numel())
+        return logits
 
     def raw_image(
         self, inputs: dict[str, Tensor]
