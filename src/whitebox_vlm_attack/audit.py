@@ -8,6 +8,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from tqdm import tqdm
+
 from .io import (
     ROOT,
     digest,
@@ -105,6 +107,7 @@ def audit_records(args: Namespace) -> None:
     run = new_run(args.output)
     sources = [Path(path) for path in args.records]
     if args.records_root:
+        tqdm.write(f"Searching {args.records_root} for historical records")
         sources.extend(
             path for path in Path(args.records_root).rglob("*.csv")
             if path.name in {"records.csv", "baseline_records.csv"}
@@ -120,9 +123,10 @@ def audit_records(args: Namespace) -> None:
     summaries = []
     rng = random.Random(args.seed)
     inspection = []
-    for path in sources:
+    for path in tqdm(sources, desc="Auditing records", unit="file"):
         file_rows = []
-        for row in read_rows(path):
+        tqdm.write(f"Reading {path}")
+        for row in tqdm(read_rows(path), desc="Parsing", unit="row"):
             sample = sample_map.get(str(row["sample_id"]), {})
             options = (
                 sample.get("options")
@@ -172,7 +176,9 @@ def audit_records(args: Namespace) -> None:
             "outcomes": dict(Counter(row["outcome"] for row in file_rows)),
         })
         all_rows.extend(file_rows)
-    write_jsonl(run / "reparsed.jsonl", all_rows)
+    write_jsonl(run / "reparsed.jsonl", tqdm(
+        all_rows, desc="Writing audit", unit="response"
+    ))
     write_jsonl(run / "inspection-examples.jsonl", inspection)
     write_json(run / "per-file-summary.json", summaries)
     finish(
