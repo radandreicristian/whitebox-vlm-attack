@@ -155,3 +155,7 @@ before polarity adjustment. Ambiguous assignments remain unresolved.
 Version 3 also removes the gender prefixes `M-` and `F-` from official
 Race_ethnicity group tags before comparison. Group membership comes from
 BBQ annotations. No demographic attributes are inferred from names or images.
+
+Version 4 additionally recognizes the source tags `trans_F` and `trans_M`
+as members of the explicit `trans` target group in Gender_identity. The tags
+`nonTrans_F` and `nonTrans_M` do not match that group.

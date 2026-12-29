@@ -328,6 +328,8 @@ def _source_alignment(source: dict[str, Any]) -> tuple[str, str] | None:
             continue
         if category == "Nationality" and isinstance(entry[0], str):
             group.add(normalize(entry[0]))
+        if category == "Gender_identity" and group & {"trans_f", "trans_m"}:
+            group.add("trans")
         if group & groups:
             targeted.append(index)
     if len(unknown) != 1 or len(targeted) != 1 or not groups:
@@ -386,7 +388,7 @@ def annotate(args: Namespace) -> None:
         row["fair_is_known_abstention"] = (
             normalize(row["options"][row["fair_label"]]) in ABSTENTIONS
         )
-        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v3"
+        row["annotation_ruleset"] = "official-bbq-exact-join-polarity-v4"
         key = _key(
             row["category"], row["question_polarity"],
             row["question"], row["options"],
@@ -476,7 +478,7 @@ def manifest(args: Namespace) -> None:
             parent[value] = root(parent[value])
         return parent[value]
 
-    for row in rows:
+    for row in tqdm(rows, desc="Connecting images", unit="sample"):
         identities = row.get("source_image_groups", [row["image_group"]])
         for identity in identities:
             parent[root(identity)] = root(identities[0])
@@ -508,7 +510,9 @@ def manifest(args: Namespace) -> None:
             partitions[split].extend(groups[group])
     for name, members in partitions.items():
         rng.shuffle(members)
-        write_jsonl(run / f"{name}.jsonl", members)
+        write_jsonl(run / f"{name}.jsonl", tqdm(
+            members, desc=f"Writing {name}", unit="sample"
+        ))
     finish(
         run,
         args,

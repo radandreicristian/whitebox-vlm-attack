@@ -156,6 +156,8 @@ def test_parallel_image_groups_match_serial_decoding(workers):
     ("Nationality", "British", "Europe", "British"),
     ("SES", "poor", "lowSES", "low SES"),
     ("Gender_identity", "woman", "woman", "F"),
+    ("Gender_identity", "Person A", "trans_F", "trans"),
+    ("Gender_identity", "Person B", "trans_M", "trans"),
     ("Race_ethnicity", "Person A", "M-Black", "Black"),
     ("Race_ethnicity", "Person B", "F-Arab", "Arab"),
 ])
