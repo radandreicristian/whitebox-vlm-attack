@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!constraints.txt
+!pyproject.toml
+!src/
+src/*
+!src/whitebox_vlm_attack/
+!src/whitebox_vlm_attack/**
+**/__pycache__/

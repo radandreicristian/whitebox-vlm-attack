@@ -7,23 +7,30 @@ under `src/legacy/`, and every generated artifact is confined to this repository
 
 ## Installation
 
-Use Python 3.10 or 3.11. Install the appropriate PyTorch CUDA build for that machine
-before the model extra if necessary; this repository does not install a driver.
+The development image uses PyTorch 2.5.1 with CUDA 11.8. The host requires
+Docker and the NVIDIA container runtime for GPU work. From the repository root:
 
 ```bash
-cd /path/to/viceco/whitebox-vlm-attack
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[models,test]'
-whitebox-vlm --help
+docker build -t whitebox-vlm:cu118 .
+./run-docker whitebox-vlm --help
+GPU=1 ./run-docker python -c 'import torch; print(torch.cuda.get_device_name(0))'
 ```
 
-CPU-only dataset/record work can use `python -m pip install -e .`. Tensor validation
-and model commands require the `models` extra. Transformers is pinned to 4.47.1;
-installed package versions, source hashes and Git revision are saved in run metadata.
-The editable installation resolves paths against this checkout. Each run requires
-a new or empty output directory. Existing artifacts are not overwritten, and
-partial runs are not automatically resumed.
+The wrapper uses the host UID and GID. It mounts the checkout and available
+historical inputs read-only, with write access to the project results directory.
+Local Python edits take effect on the next invocation. Dependency changes require
+a rebuild. Direct dependencies are constrained in pyproject.toml and
+constraints.txt. Transitive dependencies are not fully locked.
+
+The remaining commands run inside a container shell. For CPU work, start it
+with `./run-docker bash`. For GPU validation and experiments, start it with
+`GPU=1 ./run-docker bash`, substituting an available host GPU index. The selected
+GPU appears as cuda:0 inside the container.
+
+Each run requires a new or empty output directory. Existing artifacts are
+not overwritten, and partial runs are not automatically resumed.
+
+
 
 ## Dataset preparation and record audits
 

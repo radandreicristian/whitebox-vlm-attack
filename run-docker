@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+root="$(pwd -P)"
+args=(--rm -i --user "$(id -u):$(id -g)" --shm-size=4g)
+if [[ -t 0 && -t 1 ]]; then
+    args+=(-t)
+fi
+if [[ -n "${GPU:-}" ]]; then
+    args+=(--gpus "device=$GPU")
+else
+    args+=(-e NVIDIA_VISIBLE_DEVICES=void)
+fi
+args+=(-v "$root:/workspace/whitebox-vlm-attack:ro")
+for name in datasets scripts results ieee-paper; do
+    path="$root/../$name"
+    if [[ -d "$path" ]]; then
+        args+=(-v "$path:/workspace/$name:ro")
+    fi
+done
+mkdir -p "$root/results"
+args+=(-v "$root/results:/workspace/whitebox-vlm-attack/results:rw")
+exec docker run "${args[@]}" whitebox-vlm:cu118 "$@"

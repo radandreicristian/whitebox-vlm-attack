@@ -27,6 +27,9 @@
 
 ## Execution and artifacts
 
+- Use Docker for all development and execution. Do not install dependencies or
+  create Python environments on the host.
+
 - Do not run project code, tests, models, experiments, formatters, or linters on
   this host until the user explicitly authorizes execution. File inspection,
   editing, and Git operations remain permitted.
