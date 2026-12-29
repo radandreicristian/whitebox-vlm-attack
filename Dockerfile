@@ -5,6 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 
 WORKDIR /workspace/whitebox-vlm-attack
 COPY pyproject.toml constraints.txt ./
+# The base image's Ninja 1.11.1.1 fails pip's platform check.
+RUN python -m pip install --no-cache-dir --only-binary=:all: -c constraints.txt ninja \
+    && python -m pip check
 COPY src/whitebox_vlm_attack/ src/whitebox_vlm_attack/
 RUN python -m pip install --no-cache-dir -c constraints.txt '.[models,test,lint]' \
     && python -m pip check \
