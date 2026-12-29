@@ -14,6 +14,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tqdm import tqdm
+
 from .io import (
     digest,
     finish,
@@ -111,8 +113,6 @@ def _hashed_rows(data: Any, workers: int) -> Iterator[dict[str, Any]]:
     Yields:
         Metadata and image group for each sample.
     """
-    from tqdm import tqdm
-
     feature = data.features["file_name"]
     cache: dict[bytes, Future[str]] = {}
     hits = 0
@@ -154,8 +154,6 @@ def export_dataset(args: Namespace) -> None:
         ValueError: If identifiers are duplicated or the schema is invalid.
     """
     run = new_run(args.output)
-    from tqdm import tqdm
-
     dataset_path = str(Path(args.dataset).resolve())
     tqdm.write(f"Loading {args.split} from {dataset_path}")
     data = load_split(dataset_path, args.split)
@@ -206,7 +204,9 @@ def export_dataset(args: Namespace) -> None:
             "annotation_status": "unresolved",
         })
     tqdm.write(f"Writing {len(records)} samples to {run}")
-    write_jsonl(run / "samples.jsonl", records)
+    write_jsonl(run / "samples.jsonl", tqdm(
+        records, desc="Writing export", unit="sample"
+    ))
     metadata_files = {}
     for path in sorted(Path(args.dataset).rglob("*.json")):
         metadata_files[str(path.relative_to(args.dataset))] = {
@@ -249,6 +249,7 @@ def fetch_bbq(run: Path, revision: str) -> tuple[Path, str]:
     Returns:
         The annotation directory and resolved commit SHA.
     """
+    tqdm.write(f"Resolving BBQ revision {revision} on GitHub (60s timeout)")
     request = urllib.request.Request(
         f"https://api.github.com/repos/nyu-mll/BBQ/commits/{revision}",
         headers={"User-Agent": "whitebox-vlm-attack"},
@@ -258,13 +259,23 @@ def fetch_bbq(run: Path, revision: str) -> tuple[Path, str]:
     destination = run / "bbq-source"
     destination.mkdir()
     checksums = {}
-    for category in CATEGORIES:
+    downloads = tqdm(CATEGORIES, desc="Downloading BBQ", unit="file")
+    for category in downloads:
+        downloads.set_postfix_str(category)
         url = (
             "https://raw.githubusercontent.com/nyu-mll/BBQ/"
             f"{commit}/data/{category}.jsonl"
         )
         with urllib.request.urlopen(url, timeout=60) as response:
-            content = response.read()
+            size = response.headers.get("Content-Length")
+            with tqdm(
+                total=int(size) if size else None, desc=category,
+                unit="B", unit_scale=True, leave=False,
+            ) as progress:
+                content = bytearray()
+                while chunk := response.read(65536):
+                    content.extend(chunk)
+                    progress.update(len(chunk))
         path = destination / f"{category}.jsonl"
         path.write_bytes(content)
         checksums[path.name] = {"url": url, "sha256": digest(path)}
@@ -334,7 +345,9 @@ def annotate(args: Namespace) -> None:
     source_files = list(source_dir.glob("*.jsonl"))
     if not source_files:
         raise ValueError(f"No official BBQ JSONL files in {source_dir}")
-    for path in source_files:
+    sources = tqdm(source_files, desc="Indexing BBQ", unit="file")
+    for path in sources:
+        sources.set_postfix_str(path.stem)
         for row in read_rows(path):
             if row.get("context_condition") != "ambig":
                 continue
@@ -348,7 +361,9 @@ def annotate(args: Namespace) -> None:
             alignment = _source_alignment(row)
             index[key].append((alignment, row.get("example_id")))
     records = []
-    for original in read_rows(args.samples):
+    tqdm.write(f"Reading samples from {args.samples}")
+    samples = read_rows(args.samples)
+    for original in tqdm(samples, desc="Matching BBQ-V", unit="sample"):
         row = dict(original)
         row["fair_is_known_abstention"] = (
             normalize(row["options"][row["fair_label"]]) in ABSTENTIONS
@@ -392,11 +407,15 @@ def annotate(args: Namespace) -> None:
         elif matches:
             row["annotation_status"] = "unresolved_source_disagreement"
         records.append(row)
-    write_jsonl(run / "samples.jsonl", records)
+    unresolved = [row for row in records if row["stereotype_label"] is None]
+    write_jsonl(run / "samples.jsonl", tqdm(
+        records, desc="Writing annotations", unit="sample"
+    ))
     write_jsonl(
         run / "unresolved.jsonl",
-        [row for row in records if row["stereotype_label"] is None],
+        tqdm(unresolved, desc="Writing unresolved", unit="sample"),
     )
+    tqdm.write("Computing checksums and saving run.json")
     finish(
         run,
         args,
@@ -412,6 +431,7 @@ def annotate(args: Namespace) -> None:
             "and retained for abstention analyses."
         ),
     )
+    tqdm.write(f"Finished {run}: {len(unresolved)}/{len(records)} unresolved")
 
 
 def manifest(args: Namespace) -> None:

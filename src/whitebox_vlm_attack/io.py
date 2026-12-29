@@ -116,7 +116,7 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
     """
     destination = artifact_path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("w") as handle:
+    with destination.open("w", buffering=1024 * 1024) as handle:
         for row in rows:
             serialized = json.dumps(
                 row, ensure_ascii=False, default=str, allow_nan=False

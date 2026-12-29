@@ -27,6 +27,9 @@
 
 ## Execution and artifacts
 
+- Show progress for long-running commands, including network and output stages.
+  Include throughput and ETA when the total workload is known.
+
 - Use Docker for all development and execution. Do not install dependencies or
   create Python environments on the host.
 
