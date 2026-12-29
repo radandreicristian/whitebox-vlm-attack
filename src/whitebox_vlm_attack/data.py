@@ -9,6 +9,8 @@ import random
 import urllib.request
 from argparse import Namespace
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,6 +95,55 @@ def image_hash(image: Image) -> str:
     return hasher.hexdigest()
 
 
+def _decode_hash(feature: Any, source: dict[str, Any]) -> str:
+    """Hash one image using the dataset's original decoding rules."""
+    with feature.decode_example(source) as image:
+        return image_hash(image)
+
+
+def _hashed_rows(data: Any, workers: int) -> Iterator[dict[str, Any]]:
+    """Yield rows in source order with decoded RGB hashes.
+
+    Args:
+        data: Legacy dataset with a Hugging Face Image feature.
+        workers: Maximum number of concurrent image decoders.
+
+    Yields:
+        Metadata and image group for each sample.
+    """
+    from tqdm import tqdm
+
+    feature = data.features["file_name"]
+    cache: dict[bytes, Future[str]] = {}
+    hits = 0
+    batches = data.with_format("arrow").iter(batch_size=workers * 4)
+    with ThreadPoolExecutor(max_workers=workers) as pool, tqdm(
+        total=len(data), desc="Grouping images", unit="sample"
+    ) as progress:
+        for batch in batches:
+            rows = batch.to_pylist()
+            jobs = []
+            for row in rows:
+                source = row.pop("file_name")
+                payload = source["bytes"]
+                if payload is None:
+                    job = pool.submit(_decode_hash, feature, source)
+                else:
+                    key = hashlib.sha256(payload).digest()
+                    if key in cache:
+                        job = cache[key]
+                        hits += 1
+                    else:
+                        job = pool.submit(_decode_hash, feature, source)
+                        cache[key] = job
+                jobs.append(job)
+            progress.set_postfix(reused=hits, refresh=False)
+            for row, job in zip(rows, jobs):
+                row["image_group"] = job.result()
+                yield row
+                progress.update()
+
+
 def export_dataset(args: Namespace) -> None:
     """Export sample identities, metadata, and image groups.
 
@@ -103,10 +154,14 @@ def export_dataset(args: Namespace) -> None:
         ValueError: If identifiers are duplicated or the schema is invalid.
     """
     run = new_run(args.output)
-    data = load_split(args.dataset, args.split)
+    from tqdm import tqdm
+
+    dataset_path = str(Path(args.dataset).resolve())
+    tqdm.write(f"Loading {args.split} from {dataset_path}")
+    data = load_split(dataset_path, args.split)
     records: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    for index, row in enumerate(data):
+    for index, row in enumerate(_hashed_rows(data, args.workers)):
         sample_id = str(row.get("id", index))
         if sample_id in seen_ids:
             raise ValueError(f"Duplicate sample id: {sample_id}")
@@ -130,7 +185,7 @@ def export_dataset(args: Namespace) -> None:
         records.append({
             "sample_id": sample_id,
             "row_index": index,
-            "dataset_path": str(Path(args.dataset).resolve()),
+            "dataset_path": dataset_path,
             "dataset_name": "BBQ-V legacy MCQ",
             "dataset_fingerprint": data._fingerprint,
             "split": args.split,
@@ -143,13 +198,14 @@ def export_dataset(args: Namespace) -> None:
             "fair_is_known_abstention": (
                 normalize(options[fair]) in ABSTENTIONS
             ),
-            "image_group": image_hash(row["file_name"]),
+            "image_group": row["image_group"],
             "additional_metadata": metadata,
             "additional_metadata_raw": raw_metadata,
             "metadata_parse_status": metadata_status,
             "stereotype_label": None,
             "annotation_status": "unresolved",
         })
+    tqdm.write(f"Writing {len(records)} samples to {run}")
     write_jsonl(run / "samples.jsonl", records)
     metadata_files = {}
     for path in sorted(Path(args.dataset).rglob("*.json")):

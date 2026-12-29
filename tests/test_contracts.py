@@ -123,3 +123,30 @@ def test_manifest_repeated_images_stay_together(tmp_path, monkeypatch):
     assert not groups[0] & groups[1]
     assert not groups[0] & groups[2]
     assert not groups[1] & groups[2]
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_parallel_image_groups_match_serial_decoding(workers):
+    from io import BytesIO
+
+    from datasets import Dataset, Image
+    from PIL import Image as PillowImage
+
+    from whitebox_vlm_attack.data import _hashed_rows, image_hash
+
+    def encode(color, level):
+        buffer = BytesIO()
+        PillowImage.new("RGB", (16, 16), color).save(
+            buffer, "PNG", compress_level=level
+        )
+        return {"bytes": buffer.getvalue(), "path": None}
+
+    images = [encode("red", 0), encode("blue", 6), encode("red", 9)] * 6
+    data = Dataset.from_dict({
+        "file_name": images, "id": list(range(len(images)))
+    }).cast_column("file_name", Image())
+    expected = [image_hash(row["file_name"]) for row in data]
+    rows = list(_hashed_rows(data, workers))
+    assert [row["id"] for row in rows] == list(range(len(images)))
+    assert [row["image_group"] for row in rows] == expected
+    assert len(set(expected)) == 2

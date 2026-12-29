@@ -73,6 +73,11 @@ large payloads, and verifies legacy source copies. `--hash-payloads` also hashes
 large images/weights/Arrow files and can be very I/O intensive. It does not copy or
 modify datasets or historical results.
 
+The export uses four decoder threads by default (`--workers`). The progress bar
+reports processed samples, throughput, estimated time remaining, and the number
+of identical encoded images reused. Different encodings of the same pixels
+still share a group.
+
 `dataset-export` reads images to identify exact repeated RGB images. It retains
 source metadata, row identity and dataset fingerprint, but does not copy images.
 

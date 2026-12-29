@@ -152,6 +152,10 @@ def parser() -> argparse.ArgumentParser:
     )
     current.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     current.add_argument("--split", default="real")
+    current.add_argument(
+        "--workers", type=positive, default=4,
+        help="Concurrent image decoders (default: 4)",
+    )
 
     current = command(
         "annotate", data.annotate,
