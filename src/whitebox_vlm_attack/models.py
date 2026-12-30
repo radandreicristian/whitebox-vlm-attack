@@ -17,6 +17,18 @@ MODEL_IDS = {
     "blip2": "Salesforce/blip2-opt-2.7b",
     "llava": "llava-hf/llava-1.5-7b-hf",
 }
+TOKENIZATION = "processor-joint-suffix-v1"
+
+
+class Prepared(dict):
+    """Keep the original prompt context outside model keyword arguments."""
+
+    def __init__(self, prompt: str, image: Image) -> None:
+        """Store per-prompt inputs and a bounded lifetime target cache."""
+        super().__init__()
+        self.prompt = prompt
+        self.image = image
+        self.targets: dict[str, Tensor] = {}
 
 
 def seed_all(seed: int) -> None:
@@ -221,7 +233,7 @@ class Adapter:
         batch = self.processor(
             images=image.convert("RGB"), text=text, return_tensors="pt"
         )
-        converted = {}
+        converted = Prepared(text, image)
         for key, value in batch.items():
             dtype = value.dtype
             if value.is_floating_point():
@@ -309,7 +321,7 @@ class Adapter:
             ValueError: If the target is empty or logits cannot be aligned.
         """
         torch = self.torch
-        target = self.target_ids(target_text)
+        target = self.target_ids(inputs, target_text)
         logits = self.target_logits(inputs, target, pixels)
         loss = torch.nn.functional.cross_entropy(
             logits.reshape(-1, logits.shape[-1]),
@@ -318,13 +330,37 @@ class Adapter:
         )
         return loss, int(target.numel())
 
-    def target_ids(self, target_text: str) -> Tensor:
-        """Return the standalone continuation IDs used by the attack."""
-        return self.processor.tokenizer(
-            " " + target_text,
-            add_special_tokens=False,
-            return_tensors="pt",
-        ).input_ids.to(self.device)
+    def target_ids(
+        self, inputs: dict[str, Tensor], target_text: str
+    ) -> Tensor:
+        """Extract a continuation from the full multimodal processor output.
+
+        Args:
+            inputs: Original prepared inputs, including the rendered prompt.
+            target_text: Answer without a prepended separator.
+
+        Returns:
+            Device-local suffix IDs reused across all optimization steps.
+
+        Raises:
+            ValueError: If context is missing or the token boundary shifts.
+        """
+        if not isinstance(inputs, Prepared) or not target_text.strip():
+            raise ValueError("Prepared inputs and a nonempty target required")
+        if target_text not in inputs.targets:
+            prompt = inputs["input_ids"]
+            full = self.processor(
+                images=inputs.image.convert("RGB"),
+                text=inputs.prompt + " " + target_text,
+                return_tensors="pt",
+            ).input_ids
+            n = prompt.shape[1]
+            if full.shape[1] <= n or not self.torch.equal(
+                full[:, :n], prompt.cpu()
+            ):
+                raise ValueError("Target changed the prompt token boundary")
+            inputs.targets[target_text] = full[:, n:].to(prompt.device)
+        return inputs.targets[target_text]
 
     def target_logits(
         self, inputs: dict[str, Tensor], target: Tensor,
@@ -397,6 +433,7 @@ class Adapter:
         return {
             "model_id": self.model_id,
             "model_family": self.family,
+            "target_tokenization": TOKENIZATION,
             "resolved_model_revision": self.resolved_revision,
             "dtype": str(self.dtype),
             "image_input_dtype": (

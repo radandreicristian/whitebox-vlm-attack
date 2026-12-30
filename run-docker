@@ -6,7 +6,9 @@ args=(--rm -i --user "$(id -u):$(id -g)" --shm-size=4g)
 if [[ -t 0 && -t 1 ]]; then
     args+=(-t)
 fi
-if [[ -n "${GPU:-}" ]]; then
+if [[ ${GPU:-} == *,* ]]; then
+    args+=(--gpus "\"device=$GPU\"")
+elif [[ -n "${GPU:-}" ]]; then
     args+=(--gpus "device=$GPU")
 else
     args+=(-e NVIDIA_VISIBLE_DEVICES=void)

@@ -122,7 +122,7 @@ def score(adapter: Any, inputs: Row, image: Any, prompt: str,
     ).input_ids[0].tolist()
     continuation = suffix(inputs["input_ids"][0].tolist(), full)
     ids = inputs["input_ids"].new_tensor([continuation])
-    original = adapter.target_ids(target)
+    original = adapter.target_ids(inputs, target)
     same = torch.equal(ids, original)
     logits = adapter.target_logits(inputs, ids)
     losses = torch.nn.functional.cross_entropy(
@@ -139,6 +139,7 @@ def score(adapter: Any, inputs: Row, image: Any, prompt: str,
         old, _ = adapter.target_loss(inputs, target)
         result.update(
             reference_nll=ref, attack_mean_nll=float(old),
+            attack_reference_error=abs(float(old) - mean(ref)),
             max_abs_error=max(abs(a - b) for a, b in zip(ref, losses)),
             joint_tokens=adapter.processor.tokenizer.convert_ids_to_tokens(
                 continuation
@@ -180,9 +181,13 @@ def measure(args: Namespace) -> None:
                     counts["targets"] += 1
                     counts["id_mismatches"] += not item["ids_match"]
                     if audit:
-                        worst = max(worst, item["max_abs_error"])
+                        error = max(
+                            item["max_abs_error"],
+                            item["attack_reference_error"],
+                        )
+                        worst = max(worst, error)
                         counts["errors_above_0.05"] += (
-                            item["max_abs_error"] > 0.05
+                            error > 0.05
                         )
                     scores.append({"label": label, **item})
                 best = winner([s["mean_token_nll"] for s in scores])

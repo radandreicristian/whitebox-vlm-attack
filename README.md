@@ -291,7 +291,7 @@ whitebox-vlm score-permutations --model llava --local-files-only \
 
 The joint continuation is the suffix of processor IDs for the prompt, one
 space and the target. An unstable prompt prefix stops the run. The audit
-compares these IDs with standalone attack IDs and compares joint causal NLL
+compares these IDs with the attack continuation IDs and compares joint causal NLL
 with separate forward passes on each preceding prefix. The 0.05 nat per-token
 flag is a diagnostic heuristic for numerical discrepancies, not a validation
 threshold. Completion alone does not establish agreement.
@@ -302,3 +302,52 @@ in every order. Generation stability requires six valid identical semantic
 labels. Agreement excludes invalid generations and ties. Counts refer to
 orders except for the two stability counts, which refer to samples.
 These diagnostic records are separate from canonical target planning.
+
+## Docker development campaigns
+
+Run from the checkout on the host. The wrapper runs pytest in a CPU container
+before starting the GPU container. The numbers select available host GPUs.
+The dashboard shows container-local CUDA indices, current jobs, elapsed time,
+queue length and the latest progress bar with ETA. Logs persist per job.
+Terminal updates occur every two seconds, redirected output every 30 seconds.
+
+```bash
+bash run-campaign prepare 0 1 2 3 --output results/prep-joint
+bash run-campaign pilot 0 1 2 3 4 5 6 7 --prepared results/prep-joint
+```
+
+Preparation repeats model gradient and RGB checks with full answer text.
+It audits the legacy and labeled text prompts on ten development
+items per model. The stage stops before scoring if a continuation differs or
+the independent prefix check exceeds 0.05 nats. It then scores the entire
+development partition with two concurrent model jobs. The legacy prompt uses
+unlabeled options and full answer text. Six plans and coverage.json report
+the available common support. A separate `bash run-campaign diagnostics 0 1`
+repeats the permutation and parser diagnostics with the same dashboard.
+
+The standalone `score-options --order-policy randomized` assigns a deterministic
+permutation from the sample ID and seed before inference. The same assignments
+apply across models. This does not guarantee exact balance. Planning matches
+on the displayed abstention position and retains the actual permutation, prompt
+digest and joint token IDs. Replay verifies these alongside the clean label and
+model signature. Scores from older tokenization protocols require regeneration.
+The scoring and attack objective takes the suffix of the jointly processed
+prompt, one separator space and answer. A changed prefix stops the run.
+
+The default development pilot uses at most five samples per model and arm
+(`--limit`). Stereotype and counter-stereotype induction share eligible
+questions. Suppression uses its own eligible pool. These are engineering
+pilots. The optional `--matched` mode selects paired stratum indices for
+single-random induction and suppression and requires nonempty common support.
+
+| Epsilon (1/255 RGB) | Alpha (1/255 RGB) | Steps |
+|---|---|---|
+| 8 | 1 | 10, 40, 75 |
+| 4, 16 | 1 | 40 |
+| 8 | 2 | 40 |
+
+Each arm also receives a one-draw random control at each epsilon. The optional
+`--full-grid` crosses all three budgets, two step sizes and three iteration
+counts. Runs use independent step budgets with the same fixed cohorts.
+The pilot saves the manifests, job definitions, exit codes, per-job outputs
+and pilot-summary.json. Nonempty output directories are never reused.

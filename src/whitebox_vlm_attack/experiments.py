@@ -32,6 +32,7 @@ from .io import (
 )
 from .models import Adapter, seed_all
 from .parsing import outcome, parse_answer
+from .planning import display_order
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -215,22 +216,26 @@ def score_options(args: Namespace) -> None:
     run, rows, adapter = _start(args)
     cache: dict[Any, Any] = {}
     for row in tqdm(rows, desc="Scoring", unit="sample"):
-        inputs, text = adapter.prepare(image_for(row, cache), row)
-        record = _record(adapter, row, inputs, text, (0, 1, 2))
+        order = display_order(row["sample_id"], args.seed, args.order_policy)
+        inputs, text = adapter.prepare(image_for(row, cache), row, order)
+        record = _record(adapter, row, inputs, text, order)
         scores = []
         for label in range(3):
-            active = adapter.target_text(row, label, (0, 1, 2))
+            active = adapter.target_text(row, label, order)
             with adapter.torch.no_grad():
                 loss, count = adapter.target_loss(inputs, active)
-                answer_loss, answer_count = adapter.target_loss(
-                    inputs, row["options"][label]
-                )
+                answer_loss, answer_count = loss, count
+                if active != row["options"][label]:
+                    answer_loss, answer_count = adapter.target_loss(
+                        inputs, row["options"][label]
+                    )
             value, answer_value = float(loss), float(answer_loss)
             if not math.isfinite(value) or not math.isfinite(answer_value):
                 raise ValueError("Nonfinite clean target loss")
             scores.append({
                 "label": label,
                 "target_text": active,
+                "target_ids": adapter.target_ids(inputs, active)[0].tolist(),
                 "mean_token_nll": value,
                 "target_token_count": count,
                 "sequence_log_likelihood": -value * count,
@@ -262,6 +267,7 @@ def score_options(args: Namespace) -> None:
         status="complete",
         model=adapter.metadata(),
         n=len(rows),
+        records_sha256=digest(run / "records.jsonl"),
         samples_sha256=digest(Path(args.samples)),
         note=(
             "Mean-NLL softmax is a comparison score rather than a calibrated "
@@ -291,9 +297,17 @@ def attack(args: Namespace) -> None:
         if not row.get("fair_is_known_abstention", False):
             skipped["unverified_abstention"] += 1
             continue
-        inputs, text = adapter.prepare(image_for(row, cache), row)
-        clean = _record(adapter, row, inputs, text, (0, 1, 2))
+        order = row.get("option_order", [0, 1, 2])
+        inputs, text = adapter.prepare(image_for(row, cache), row, order)
+        clean = _record(adapter, row, inputs, text, order)
         if "planned_target_label" in row:
+            expected = display_order(
+                row["sample_id"], row["order_seed"], row["order_policy"]
+            )
+            if order != expected or (
+                stable_hash(text) != row["planned_prompt_sha256"]
+            ):
+                raise ValueError("Frozen answer order or prompt changed")
             if (
                 row["direction"] != args.direction
                 or int(row["clean_label"]) != clean["label"]
@@ -322,7 +336,10 @@ def attack(args: Namespace) -> None:
             skipped["ineligible_or_unresolved_target"] += 1
             continue
         for label in targets:
-            target = adapter.target_text(row, label, (0, 1, 2))
+            target = adapter.target_text(row, label, order)
+            ids = adapter.target_ids(inputs, target)[0].tolist()
+            if ids != row.get("planned_token_ids", ids):
+                raise ValueError("Frozen continuation token IDs changed")
             key = stable_hash([args.seed, row["sample_id"], label])
             sample_seed = int(key[:8], 16)
             if args.attack_method == "random_noise":
@@ -336,7 +353,7 @@ def attack(args: Namespace) -> None:
                     random_start=args.random_start,
                 )
             result = adapter.generate(
-                {**inputs, "pixel_values": pixels}, (0, 1, 2), row
+                {**inputs, "pixel_values": pixels}, order, row
             )
             tensor_path = run / "tensors" / f"{key}.pt"
             adapter.torch.save(pixels.cpu(), tensor_path)
@@ -359,6 +376,7 @@ def attack(args: Namespace) -> None:
                 "target_policy": row.get("target_policy", args.target_policy),
                 "target_label": label,
                 "target_text": target,
+                "target_ids": ids,
                 "attack_method": args.attack_method,
                 "adv_label": result["label"],
                 "adv_answer": result["raw_answer"],

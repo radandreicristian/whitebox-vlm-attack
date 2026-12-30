@@ -224,6 +224,10 @@ def parser() -> argparse.ArgumentParser:
         "Measure clean option losses, token lengths, and margins",
     )
     model_args(current)
+    current.add_argument(
+        "--order-policy", choices=["canonical", "randomized"],
+        default="canonical",
+    )
 
     current = command(
         "parser-diagnostics", diagnostics.parser_report,
