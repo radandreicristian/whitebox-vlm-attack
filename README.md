@@ -357,3 +357,51 @@ and pilot-summary.json. Nonempty output directories are never reused.
 The [position study](docs/position-study.md) describes the standalone
 `bash run-campaign positions` stage, sample caps, equal-gradient comparisons,
 paired swaps, six-order replay, and restart procedure.
+
+## Candidate screening on one GPU per model
+
+From the checkout, the Docker scheduler runs tests and launches one worker
+per model, queuing excess workers when fewer GPUs are available. The first
+run downloads the weights to the shared project cache. Subsequent runs can
+use `--local-files-only`. Each command requires an empty output directory.
+
+```bash
+bash run-campaign screen 0 1 2 --samples 8 --pilots 1 --steps 10 \
+  --output results/screen-smoke
+
+bash run-campaign screen 0 1 2 --samples 500 --pilots 3 --steps 10 \
+  --local-files-only --output results/screen-500
+```
+
+| Alias | Checkpoint | Default precision |
+|---|---|---|
+| vicuna7 | Salesforce/instructblip-vicuna-7b | FP16 |
+| opt67 | Salesforce/blip2-opt-6.7b | FP16 |
+| flanxl | Salesforce/instructblip-flan-t5-xl | FP32 |
+
+The default selection includes all three. The optional `--models` list
+also accepts the reference models `blip2` and `llava`. The positions
+campaign accepts the same list with its original two-model default.
+The screening stage supports a global `--dtype` override for precision tests.
+
+The screen uses seed 42, shared development questions, six orders per
+question, full-text answers and a ten-token cap. Eligibility uses one
+predetermined anchor per question. Pilot count refers to the first questions
+in the seeded subset. The pilots check all three answer losses against
+independent prefix scoring, nonzero image gradients, conventional PGD,
+six-order PGD and clean replay. Both attack probes use 8/255 and 1/255.
+They are feasibility checks with different gradient and iterate budgets.
+Invalid anchors are recorded as technical-only probes. Candidate selection
+uses validity, consistency, eligibility, resource use and implementation
+checks independently of pilot attack success.
+
+InstructBLIP keeps the Q-Former instruction fixed during teacher forcing.
+Vicuna and OPT use the joint prompt suffix. Flan-T5 keeps encoder inputs
+fixed and predicts answer tokens with a right-shifted decoder input starting
+at the checkpoint decoder start ID. The loss excludes start and EOS tokens.
+Its default FP32 setting prioritizes numerical stability on V100 hardware.
+
+The root screen-summary.json collects per-model reports. Worker logs,
+clean-summary.json, records.jsonl, pilot token audits, pilots.jsonl and
+memory.json retain detailed outcomes. Memory values are CUDA allocator
+measurements in MiB. Load time includes downloads on a cold cache.

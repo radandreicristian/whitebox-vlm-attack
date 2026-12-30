@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from .attacks import target_labels
-from .models import TOKENIZATION
 from .io import (
     digest,
     finish,
@@ -21,6 +20,7 @@ from .io import (
     write_json,
     write_jsonl,
 )
+from .models import DECODER_TARGETS, TOKENIZATION
 
 
 def display_order(sample_id: str, seed: int, policy: str) -> list[int]:
@@ -52,9 +52,12 @@ def target_plan(args: Namespace) -> None:
         raise ValueError("Option scores require a complete score-options run")
     if score_run.get("config", {}).get("command") != "score-options":
         raise ValueError("Input is not a score-options run")
-    if score_run["model"].get("target_tokenization") != TOKENIZATION:
-        raise ValueError("Rescore using joint prompt tokenization")
     config = score_run["config"]
+    expected = (
+        DECODER_TARGETS if config.get("model") == "flanxl" else TOKENIZATION
+    )
+    if score_run["model"].get("target_tokenization") != expected:
+        raise ValueError("Rescore using joint prompt tokenization")
     if len(scores) != score_run["n"] or not scores:
         raise ValueError("Incomplete score records")
     if score_run["records_sha256"] != digest(args.records):

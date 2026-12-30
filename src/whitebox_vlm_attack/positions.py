@@ -21,6 +21,7 @@ from .io import (
     write_json,
     write_jsonl,
 )
+from .models import MODEL_IDS
 from .planning import display_order
 from .position_attack import ORDERS, WIDTH, Row
 from .position_report import summarize
@@ -153,11 +154,11 @@ def phase(root: Path, phase_name: str, models: dict, cfg: Row,
     return paths
 
 
-def preflight(root: Path, devices: int) -> None:
+def preflight(root: Path, devices: int, models: list[str]) -> None:
     """Check clean gradients and joint continuation scoring on development."""
     jobs = []
     development = RESULTS / "05-social-manifests/development.jsonl"
-    for model in MODELS:
+    for model in models:
         for name, args in (
             ("audit", ["token-audit", "--max-samples", "3"]),
             ("gradient", ["validate", "--with-model"]),
@@ -174,7 +175,7 @@ def preflight(root: Path, devices: int) -> None:
                 *args, *options(model), "--samples", str(development),
             ]))
     schedule(root, jobs, devices)
-    for model in MODELS:
+    for model in models:
         metrics = report(root / f"{model}-audit")["summary"]
         if (metrics["targets"] != 9 or metrics["id_mismatches"]
                 or metrics["errors_above_0.05"]):
@@ -188,6 +189,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--models", nargs="+", choices=list(MODEL_IDS), default=list(MODELS)
+    )
     parser.add_argument("--split", default="development", choices=[
         "development", "validation", "evaluation",
     ])
@@ -220,6 +224,8 @@ def main() -> None:
             parser.error("Caps must be nonnegative")
         cfg = dict(vars(args))
         del cfg["output"], cfg["resume"]
+        if len(set(args.models)) != len(args.models):
+            parser.error("Provide each model once")
         cfg["shards"] = devices
         source = RESULTS / f"05-social-manifests/{args.split}.jsonl"
         rows = sorted(read_rows(source), key=lambda r: r["sample_id"])
@@ -243,11 +249,13 @@ def main() -> None:
     if not rows or len({r["sample_id"] for r in rows}) != len(rows):
         raise ValueError("Expected distinct sample IDs")
     if not (root / "preflight.json").exists():
-        preflight(root, devices)
+        preflight(root, devices, cfg["models"])
         write_json(root / "preflight.json", {"passed": True})
     tasks = [{"key": r["sample_id"], "sample_id": r["sample_id"]}
              for r in rows]
-    paths = phase(root, "clean", dict.fromkeys(MODELS, tasks), cfg, devices)
+    paths = phase(
+        root, "clean", dict.fromkeys(cfg["models"], tasks), cfg, devices
+    )
     plans = {}
     coverage = {}
     for model, shards in paths.items():

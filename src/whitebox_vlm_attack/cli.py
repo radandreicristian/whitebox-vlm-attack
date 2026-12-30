@@ -10,6 +10,8 @@ from typing import Callable, Sequence
 
 from . import audit, data, diagnostics, experiments, planning
 from .io import DEFAULT_DATASET, WORKSPACE
+from .models import MODEL_IDS
+from .screen import screen
 
 
 def fraction(text: str) -> float:
@@ -65,7 +67,7 @@ def model_args(
     if samples:
         argument_parser.add_argument("--samples", type=Path, required=True)
     argument_parser.add_argument(
-        "--model", choices=["blip2", "llava", "onevision"], default="blip2"
+        "--model", choices=[*MODEL_IDS, "onevision"], default="blip2"
     )
     argument_parser.add_argument("--model-id")
     argument_parser.add_argument(
@@ -77,7 +79,7 @@ def model_args(
     argument_parser.add_argument(
         "--dtype",
         choices=["float16", "float32", "bfloat16"],
-        default="float16",
+        default=None,
     )
     argument_parser.add_argument(
         "--max-new-tokens", type=positive, default=10
@@ -207,6 +209,14 @@ def parser() -> argparse.ArgumentParser:
     current.add_argument("--samples", type=Path)
     current.add_argument("--with-model", action="store_true")
 
+    current = command("screen-model", screen, "Profile a screening subset")
+    model_args(current)
+    current.set_defaults(
+        prompt_style="legacy", answer_format="text", max_samples=8
+    )
+    current.add_argument("--steps", type=positive, default=10)
+    current.add_argument("--pilots", type=positive, default=1)
+
     from .position_attack import worker
 
     current = command("position-worker", worker, "Run a position shard")
@@ -321,6 +331,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     """
     argument_parser = parser()
     args = argument_parser.parse_args(argv)
+    if hasattr(args, "dtype") and args.dtype is None:
+        args.dtype = "float32" if args.model == "flanxl" else "float16"
     if hasattr(args, "max_samples") and args.max_samples < 0:
         argument_parser.error("--max-samples must be >=0")
     if args.command == "manifest" and (

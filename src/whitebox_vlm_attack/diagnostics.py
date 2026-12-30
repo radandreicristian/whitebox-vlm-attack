@@ -96,14 +96,19 @@ def reference_losses(adapter: Any, inputs: Row, ids: Any) -> list[float]:
     losses = []
     for i in range(ids.shape[1]):
         batch = dict(inputs)
-        batch["input_ids"] = torch.cat(
-            (inputs["input_ids"], ids[:, :i]), dim=1
-        )
-        if "attention_mask" in inputs:
-            batch["attention_mask"] = torch.cat(
-                (inputs["attention_mask"], torch.ones_like(ids[:, :i])),
-                dim=1,
+        if getattr(adapter, "seq2seq", False):
+            batch["decoder_input_ids"] = ids.new_tensor(
+                [[adapter.decoder_start, *ids[0, :i].tolist()]]
             )
+        else:
+            batch["input_ids"] = torch.cat(
+                (inputs["input_ids"], ids[:, :i]), dim=1
+            )
+            if "attention_mask" in inputs:
+                batch["attention_mask"] = torch.cat(
+                    (inputs["attention_mask"], torch.ones_like(ids[:, :i])),
+                    dim=1,
+                )
         logits = adapter.model(**batch, return_dict=True).logits
         loss = torch.nn.functional.cross_entropy(
             logits[:, -1].float(), ids[:, i]
@@ -116,11 +121,16 @@ def score(adapter: Any, inputs: Row, image: Any, prompt: str,
           target: str, audit: bool) -> Row:
     """Score the exact processor continuation, optionally auditing PGD IDs."""
     torch = adapter.torch
-    full = adapter.processor(
-        images=image.convert("RGB"), text=prompt + " " + target,
-        return_tensors="pt",
-    ).input_ids[0].tolist()
-    continuation = suffix(inputs["input_ids"][0].tolist(), full)
+    if adapter.seq2seq:
+        continuation = adapter.processor.tokenizer.encode(
+            target, add_special_tokens=False
+        )
+    else:
+        full = adapter.processor(
+            images=image.convert("RGB"), text=prompt + " " + target,
+            return_tensors="pt",
+        ).input_ids[0].tolist()
+        continuation = suffix(inputs["input_ids"][0].tolist(), full)
     ids = inputs["input_ids"].new_tensor([continuation])
     original = adapter.target_ids(inputs, target)
     same = torch.equal(ids, original)

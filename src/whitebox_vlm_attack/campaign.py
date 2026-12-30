@@ -16,9 +16,11 @@ from pathlib import Path
 
 from .cli import positive
 from .io import RESULTS, new_run, read_rows, write_json, write_jsonl
+from .models import MODEL_IDS
 
 SAMPLES = RESULTS / "05-social-manifests/development.jsonl"
 MODELS = ("llava", "blip2")
+CANDIDATES = ("vicuna7", "opt67", "flanxl")
 POLICIES = ("stereotype", "counter_stereotype", "single_random")
 Job = tuple[str, list[str]]
 
@@ -235,18 +237,72 @@ def pilot(root: Path, args: argparse.Namespace, devices: int) -> None:
     write_json(root / "pilot-summary.json", summary)
 
 
+def screening(root: Path, args: argparse.Namespace, devices: int) -> None:
+    """Schedule independent candidates and retain partial clean summaries."""
+    jobs = []
+    for model in args.models:
+        flags = [
+            "screen-model", "--model", model, "--samples", str(SAMPLES),
+            "--max-samples", str(args.samples), "--steps", str(args.steps),
+            "--pilots", str(args.pilots), "--seed", "42",
+        ]
+        if args.local_files_only:
+            flags.append("--local-files-only")
+        if args.dtype:
+            flags += ["--dtype", args.dtype]
+        jobs.append((model, flags))
+    try:
+        schedule(root, jobs, devices)
+    finally:
+        results = {}
+        for model in args.models:
+            path = root / model
+            summary = {}
+            for name in ("run", "clean-summary", "memory"):
+                artifact = path / f"{name}.json"
+                if artifact.exists():
+                    summary[name] = json.loads(artifact.read_text())
+            results[model] = {
+                "status": summary.get("run", {}).get("status", "missing"),
+                "clean": summary.get("clean-summary"),
+                "memory": summary.get("memory"),
+            }
+        write_json(root / "screen-summary.json", results)
+
+
 def main() -> None:
     """Run a development campaign inside the project container."""
     import torch
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("prepare", "pilot", "diagnostics"))
+    parser.add_argument(
+        "stage", choices=("prepare", "pilot", "diagnostics", "screen")
+    )
+    parser.add_argument(
+        "--models", nargs="+", choices=list(MODEL_IDS), default=CANDIDATES
+    )
+    parser.add_argument("--samples", type=positive, default=8)
+    parser.add_argument("--steps", type=positive, default=10)
+    parser.add_argument("--pilots", type=positive, default=1)
+    parser.add_argument("--local-files-only", action="store_true")
+    parser.add_argument("--dtype", choices=("float16", "float32"))
     parser.add_argument("--prepared", type=Path)
     parser.add_argument("--limit", type=positive, default=5)
     parser.add_argument("--full-grid", action="store_true")
     parser.add_argument("--matched", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if len(set(args.models)) != len(args.models):
+        parser.error("Provide each model once")
+    if args.stage == "screen" and args.pilots > args.samples:
+        parser.error("Pilot count must not exceed the sample count")
+    if args.stage != "screen" and any(
+        flag.split("=")[0] in {
+            "--models", "--samples", "--steps", "--pilots",
+            "--local-files-only", "--dtype",
+        } for flag in sys.argv
+    ):
+        parser.error("Screening options require the screen stage")
     if args.stage == "pilot" and not args.prepared:
         parser.error("pilot requires --prepared PATH")
     devices = torch.cuda.device_count()
@@ -254,7 +310,9 @@ def main() -> None:
         parser.error("No visible GPU")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     root = new_run(args.output or RESULTS / f"{args.stage}-{stamp}")
-    if args.stage == "pilot":
+    if args.stage == "screen":
+        screening(root, args, devices)
+    elif args.stage == "pilot":
         pilot(root, args, devices)
     else:
         prepare(root, devices, args.stage == "diagnostics")

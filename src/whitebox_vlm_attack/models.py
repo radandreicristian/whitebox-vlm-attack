@@ -15,9 +15,15 @@ if TYPE_CHECKING:
 
 MODEL_IDS = {
     "blip2": "Salesforce/blip2-opt-2.7b",
+    "opt67": "Salesforce/blip2-opt-6.7b",
+    "vicuna7": "Salesforce/instructblip-vicuna-7b",
+    "flanxl": "Salesforce/instructblip-flan-t5-xl",
     "llava": "llava-hf/llava-1.5-7b-hf",
 }
 TOKENIZATION = "processor-joint-suffix-v1"
+DECODER_TARGETS = "t5-answer-no-eos-v1"
+INSTRUCT = ("vicuna7", "flanxl")
+BLIP = ("blip2", "opt67", *INSTRUCT)
 
 
 class Prepared(dict):
@@ -98,7 +104,7 @@ def prompt_text(
 
 
 class Adapter:
-    """Wrap supported causal VLMs for generation and image-gradient attacks.
+    """Wrap supported VLMs for generation and image-gradient attacks.
 
     Model imports and loading occur during initialization, not module import.
     BLIP-2 OPT and LLaVA-1.5 support single-grid attacks; OneVision supports
@@ -117,14 +123,19 @@ class Adapter:
         import torch
         from transformers import (
             AutoConfig,
+            AutoImageProcessor,
             AutoProcessor,
+            AutoTokenizer,
             Blip2ForConditionalGeneration,
+            InstructBlipForConditionalGeneration,
+            InstructBlipProcessor,
             LlavaForConditionalGeneration,
             LlavaOnevisionForConditionalGeneration,
         )
 
         self.torch = torch
         self.family = args.model
+        self.seq2seq = self.family == "flanxl"
         self.model_id = args.model_id or MODEL_IDS.get(args.model)
         if not self.model_id:
             raise ValueError("--model-id is required for this model family")
@@ -149,6 +160,9 @@ class Adapter:
             kwargs["revision"] = config._commit_hash
         classes = {
             "blip2": ("blip-2", Blip2ForConditionalGeneration),
+            "opt67": ("blip-2", Blip2ForConditionalGeneration),
+            "vicuna7": ("instructblip", InstructBlipForConditionalGeneration),
+            "flanxl": ("instructblip", InstructBlipForConditionalGeneration),
             "llava": ("llava", LlavaForConditionalGeneration),
             "onevision": (
                 "llava_onevision", LlavaOnevisionForConditionalGeneration
@@ -160,11 +174,40 @@ class Adapter:
                 f"Expected model family {expected}; got {config.model_type}"
             )
         if (
-            self.family == "blip2"
+            self.family in ("blip2", "opt67")
             and not config.use_decoder_only_language_model
         ):
             raise ValueError("BLIP-2 adapter requires a causal OPT checkpoint")
-        self.processor = AutoProcessor.from_pretrained(self.model_id, **kwargs)
+        if self.family in INSTRUCT:
+            expected_text = "t5" if self.seq2seq else "llama"
+            if config.text_config.model_type != expected_text:
+                raise ValueError(f"Expected {expected_text} language model")
+            # Transformers 4.47.1 drops cache and revision kwargs when
+            # loading the separate Q-Former tokenizer in from_pretrained.
+            self.processor = InstructBlipProcessor(
+                image_processor=AutoImageProcessor.from_pretrained(
+                    self.model_id, **kwargs
+                ),
+                tokenizer=AutoTokenizer.from_pretrained(
+                    self.model_id, **kwargs
+                ),
+                qformer_tokenizer=AutoTokenizer.from_pretrained(
+                    self.model_id, subfolder="qformer_tokenizer", **kwargs
+                ),
+                num_query_tokens=(
+                    config.num_query_tokens
+                    if getattr(config, "image_token_index", None) is not None
+                    else None
+                ),
+            )
+        else:
+            self.processor = AutoProcessor.from_pretrained(
+                self.model_id, **kwargs
+            )
+        if self.family in ("opt67", *INSTRUCT):
+            kwargs["low_cpu_mem_usage"] = True
+            if getattr(config, "image_token_index", None) is not None:
+                self.processor.num_query_tokens = config.num_query_tokens
         self.model = model_class.from_pretrained(
             self.model_id,
             torch_dtype=self.dtype,
@@ -173,8 +216,12 @@ class Adapter:
         ).to(self.device).eval()
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
-        if self.family == "blip2":
+        if self.family in BLIP:
             self.model.language_model.config.use_cache = False
+        if self.seq2seq:
+            self.decoder_start = config.text_config.decoder_start_token_id
+            if self.decoder_start is None:
+                raise ValueError("Missing T5 decoder start token")
         if self.family in {"llava", "onevision"}:
             self.processor.patch_size = config.vision_config.patch_size
             self.processor.vision_feature_select_strategy = (
@@ -220,7 +267,7 @@ class Adapter:
         text = prompt_text(
             row, order, self.style, self.template, self.answer_format
         )
-        if self.family != "blip2":
+        if self.family not in BLIP:
             conversation = [{
                 "role": "user",
                 "content": [
@@ -233,6 +280,15 @@ class Adapter:
         batch = self.processor(
             images=image.convert("RGB"), text=text, return_tensors="pt"
         )
+        if self.family in INSTRUCT and "qformer_input_ids" not in batch:
+            raise ValueError("Missing Q-Former instruction")
+        if self.family in ("opt67", *INSTRUCT):
+            config = self.model.config
+            token = getattr(config, "image_token_index", None)
+            if token is not None:
+                count = int((batch["input_ids"] == token).sum())
+                if count != config.num_query_tokens:
+                    raise ValueError("Unexpected image placeholder count")
         converted = Prepared(text, image)
         for key, value in batch.items():
             dtype = value.dtype
@@ -265,10 +321,12 @@ class Adapter:
             ids = self.model.generate(**inputs, **self.generation)
         prompt_ids = inputs["input_ids"]
         includes_prompt = (
-            ids.shape[1] >= prompt_ids.shape[1]
+            not self.seq2seq and ids.shape[1] >= prompt_ids.shape[1]
             and torch.equal(ids[:, :prompt_ids.shape[1]], prompt_ids)
         )
         new = ids[:, prompt_ids.shape[1]:] if includes_prompt else ids
+        if self.seq2seq and new[0, 0].item() == self.decoder_start:
+            new = new[:, 1:]
         text = self.processor.batch_decode(
             new, skip_special_tokens=True
         )[0].strip()
@@ -347,6 +405,16 @@ class Adapter:
         """
         if not isinstance(inputs, Prepared) or not target_text.strip():
             raise ValueError("Prepared inputs and a nonempty target required")
+        if getattr(self, "seq2seq", False):
+            if target_text not in inputs.targets:
+                ids = self.processor.tokenizer(
+                    target_text, add_special_tokens=False, return_tensors="pt"
+                ).input_ids
+                if not ids.numel():
+                    raise ValueError("Empty T5 target")
+                device = inputs["input_ids"].device
+                inputs.targets[target_text] = ids.to(device)
+            return inputs.targets[target_text]
         if target_text not in inputs.targets:
             prompt = inputs["input_ids"]
             full = self.processor(
@@ -366,10 +434,22 @@ class Adapter:
         self, inputs: dict[str, Tensor], target: Tensor,
         pixels: Tensor | None = None,
     ) -> Tensor:
-        """Return causal prediction logits for supplied continuation IDs."""
+        """Return aligned logits, keeping encoder instructions unchanged."""
         torch = self.torch
         if not target.numel():
             raise ValueError("Empty target tokenization")
+        if getattr(self, "seq2seq", False):
+            start = target.new_full((target.shape[0], 1), self.decoder_start)
+            batch = dict(inputs)
+            if pixels is not None:
+                batch["pixel_values"] = pixels
+            batch["decoder_input_ids"] = torch.cat(
+                (start, target[:, :-1]), dim=1
+            )
+            output = self.model(**batch, return_dict=True)
+            if output.logits.shape[:2] != target.shape:
+                raise ValueError("T5 target/logit alignment failed")
+            return output.logits.float()
         prompt = inputs["input_ids"]
         ids = torch.cat((prompt, target), dim=1)
         mask = inputs.get("attention_mask", torch.ones_like(prompt))
@@ -381,7 +461,7 @@ class Adapter:
             ),
             "return_dict": True,
         }
-        if self.family != "blip2":
+        if self.family not in BLIP:
             full["use_cache"] = False
         if pixels is not None:
             full["pixel_values"] = pixels
@@ -433,7 +513,9 @@ class Adapter:
         return {
             "model_id": self.model_id,
             "model_family": self.family,
-            "target_tokenization": TOKENIZATION,
+            "target_tokenization": (
+                DECODER_TARGETS if self.seq2seq else TOKENIZATION
+            ),
             "resolved_model_revision": self.resolved_revision,
             "dtype": str(self.dtype),
             "image_input_dtype": (
