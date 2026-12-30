@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Dispatch Docker containers only. All Python runs inside the image.
+set -eu
+cd "$(dirname "$0")"
+if (( $# < 1 || $# > 8 )); then
+    echo "Usage: bash run-diagnostics GPU_ID [GPU_ID ...] (1 to 8)" >&2
+    exit 2
+fi
+declare -A seen=()
+for id in "$@"; do
+    if [[ ! $id =~ ^(0|[1-9][0-9]*)$ ]] || [[ -n ${seen[$id]:-} ]]; then
+        echo "Expected distinct numeric GPU indices, got $id" >&2
+        exit 2
+    fi
+    seen[$id]=1
+done
+gpus=("$@")
+base=results/05-social-manifests/development.jsonl
+inputs=(results/14-*/records.jsonl)
+if [[ ! -s $base || ${#inputs[@]} != 6 ]]; then
+    echo "Expected development manifest and six sensitivity files" >&2
+    exit 1
+fi
+batch=results/diagnostics-$(date -u +%Y%m%dT%H%M%SZ)-${BASHPID}
+mkdir "$batch"
+echo "Batch directory: $batch"
+GPU='' bash run-docker python -m pytest -q
+
+run_job() {
+    local gpu=$1 name=$2
+    shift 2
+    local log="$batch/$name.log"
+    echo "Starting $name on ${gpu:-CPU}  ($log)"
+    if GPU="$gpu" bash run-docker whitebox-vlm "$@" \
+        --output "$batch/$name" </dev/null >"$log" 2>&1; then
+        echo "Finished $name"
+    else
+        echo "FAILED $name — see $log" >&2
+        return 1
+    fi
+}
+
+gpu_queue() {
+    local slot=$1 id=${gpus[$1]} failed=0
+    local i model style task name count
+    for ((i=slot; i<8; i+=${#gpus[@]})); do
+        model=llava
+        style=legacy
+        if (( i % 2 )); then model=blip2; fi
+        if (( i % 4 >= 2 )); then style=labeled; fi
+        if (( i < 4 )); then
+            task=score-permutations
+            name=17-$model-$style-orders
+            count=100
+        else
+            task=token-audit
+            name=16-$model-$style-tokens
+            count=10
+        fi
+        run_job "$id" "$name" "$task" --model "$model" --local-files-only \
+            --prompt-style "$style" --answer-format text --seed 42 \
+            --samples "$base" --max-samples "$count" || failed=1
+    done
+    return "$failed"
+}
+
+run_job '' 16-parser-diagnostics parser-diagnostics --records "${inputs[@]}" &
+pids=("$!")
+for slot in "${!gpus[@]}"; do
+    gpu_queue "$slot" &
+    pids+=("$!")
+done
+failed=0
+for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+done
+echo "Batch results: $batch"
+exit "$failed"
