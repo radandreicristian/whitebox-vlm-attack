@@ -67,7 +67,7 @@ def schedule(root: Path, jobs: list[Job], devices: int) -> None:
                         *args, "--device", f"cuda:{slot}",
                         "--output", str(root / name),
                     ]
-                    with (root / f"{name}.log").open("x") as log:
+                    with (root / f"{name}.log").open("a") as log:
                         running[slot] = (name, subprocess.Popen(
                             cmd, stdout=log, stderr=subprocess.STDOUT,
                         ))

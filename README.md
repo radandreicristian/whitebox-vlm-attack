@@ -351,3 +351,9 @@ Each arm also receives a one-draw random control at each epsilon. The optional
 counts. Runs use independent step budgets with the same fixed cohorts.
 The pilot saves the manifests, job definitions, exit codes, per-job outputs
 and pilot-summary.json. Nonempty output directories are never reused.
+
+## Position robustness study
+
+The [position study](docs/position-study.md) describes the standalone
+`bash run-campaign positions` stage, sample caps, equal-gradient comparisons,
+paired swaps, six-order replay, and restart procedure.

@@ -207,6 +207,12 @@ def parser() -> argparse.ArgumentParser:
     current.add_argument("--samples", type=Path)
     current.add_argument("--with-model", action="store_true")
 
+    from .position_attack import worker
+
+    current = command("position-worker", worker, "Run a position shard")
+    model_args(current)
+    current.add_argument("--tasks", type=Path, required=True)
+
     current = command(
         "baseline", experiments.baseline,
         "Generate clean predictions and eligibility",

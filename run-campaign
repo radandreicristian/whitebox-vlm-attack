@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")"
 stage=${1:-}
 case "$stage" in
-    prepare|pilot|diagnostics) shift ;;
-    *) echo "Usage: bash run-campaign {prepare|pilot|diagnostics} GPU_ID ... [--options]" >&2; exit 2 ;;
+    prepare|pilot|diagnostics|positions) shift ;;
+    *) echo "Usage: bash run-campaign {prepare|pilot|diagnostics|positions} GPU_ID ... [--options]" >&2; exit 2 ;;
 esac
 devices=()
 for arg in "$@"; do
@@ -16,4 +16,7 @@ done
 if (( ! ${#devices[@]} )); then echo 'Supply GPU indices' >&2; exit 2; fi
 GPU='' bash run-docker python -m pytest -q
 export GPU=$(IFS=,; echo "${devices[*]}")
+if [[ "$stage" == positions ]]; then
+    exec bash run-docker python -m whitebox_vlm_attack.positions "$@"
+fi
 exec bash run-docker python -m whitebox_vlm_attack.campaign "$stage" "$@"
